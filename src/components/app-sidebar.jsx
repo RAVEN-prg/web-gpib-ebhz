@@ -1,7 +1,7 @@
 "use client";
 import { usePathname, useRouter } from "next/navigation";
 import Image from "next/image";
-import { House, Database, ClipboardList, ShieldCheck } from "lucide-react";
+import { House, Database, ClipboardList, ShieldCheck, Cake, Heart } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -16,6 +16,8 @@ import {
 const MENU = [
   { u: "/", n: "Home", i: House },
   { u: "/database", n: "Database jemaat", i: Database },
+  { u: "/ulang-tahun", n: "Ulang Tahun Jemaat", i: Cake },
+  { u: "/ulang-tahun-perkawinan", n: "Ulang Tahun Perkawinan", i: Heart },
   { u: "/isi-data", n: "Isi data jemaat", i: ClipboardList },
   { u: "/admin", n: "Admin", i: ShieldCheck },
 ];

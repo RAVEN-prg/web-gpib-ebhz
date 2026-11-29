@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronRight, LogOut, Pencil, ShieldCheck, Trash2 } from "lucide-react";
+import { ChevronRight, FileDown, LogOut, Pencil, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import FormAnggota from "@/components/form-anggota";
 import DatabaseControls from "@/components/database-controls";
@@ -25,6 +25,7 @@ export default function Admin() {
   const [anggota, setAnggota] = useState([]);
   const [mengedit, setMengedit] = useState(null);
   const [menyimpan, setMenyimpan] = useState(false);
+  const [mengekspor, setMengekspor] = useState(false);
   const [cari, setCari] = useState("");
   const [hanyaKepala, setHanyaKepala] = useState(false);
   const [keluargaTerbuka, setKeluargaTerbuka] = useState(() => new Set());
@@ -126,6 +127,181 @@ export default function Admin() {
     setStatus("login");
     setAnggota([]);
     setMengedit(null);
+  }
+
+  async function eksporDatabase() {
+    setMengekspor(true);
+    try {
+      const ambilSemuaBaris = async (tabel) => {
+        const ukuranHalaman = 1000;
+        const semuaBaris = [];
+        for (let awal = 0; ; awal += ukuranHalaman) {
+          const { data, error, count } = await supabase
+            .from(tabel)
+            .select("*", { count: "exact" })
+            .order("id")
+            .range(awal, awal + ukuranHalaman - 1);
+          if (error) throw error;
+          semuaBaris.push(...(data || []));
+          if (
+            !data?.length ||
+            (count !== null && semuaBaris.length >= count) ||
+            (count === null && data.length < ukuranHalaman)
+          ) {
+            return semuaBaris;
+          }
+        }
+      };
+
+      const [keluarga, anggotaData] = await Promise.all([
+        ambilSemuaBaris("keluarga"),
+        ambilSemuaBaris("anggota"),
+      ]);
+      const keluargaById = new Map(keluarga.map((item) => [item.id, item]));
+      const dataAnggota = anggotaData.map((orang) => ({
+        ...orang,
+        nama_kepala_keluarga: keluargaById.get(orang.keluarga_id)?.nama_kepala_keluarga ?? null,
+        diisi_oleh: keluargaById.get(orang.keluarga_id)?.diisi_oleh ?? null,
+        keluarga_dibuat_pada: keluargaById.get(orang.keluarga_id)?.created_at ?? null,
+      }));
+      const pembandingNama = new Intl.Collator("id", { sensitivity: "base", numeric: true });
+      const anggotaTerurut = [...dataAnggota].sort(
+        (a, b) =>
+          pembandingNama.compare(a.nama_kepala_keluarga || "", b.nama_kepala_keluarga || "") ||
+          pembandingNama.compare(a.nama_lengkap || "", b.nama_lengkap || ""),
+      );
+
+      const { default: ExcelJS } = await import("exceljs");
+      const workbook = new ExcelJS.Workbook();
+      workbook.creator = "Database Jemaat GPIB Ebenhaezer";
+      workbook.created = new Date();
+      workbook.subject = "Ekspor lengkap data jemaat dan keluarga";
+      workbook.title = "Database Jemaat GPIB Ebenhaezer";
+
+      const labelKolom = {
+        id: "ID",
+        keluarga_id: "ID Keluarga",
+        is_jemaat: "Status Jemaat",
+        is_kepala_keluarga: "Anggota adalah Kepala Keluarga",
+        nama_lengkap: "Nama Lengkap",
+        jenis_kelamin: "Jenis Kelamin",
+        tempat_lahir: "Tempat Lahir",
+        tanggal_lahir: "Tanggal Lahir",
+        alamat: "Alamat",
+        sektor: "Sektor",
+        status_keluarga: "Status dalam Keluarga",
+        status_keluarga_lainnya: "Status Keluarga (Lainnya)",
+        pendidikan_terakhir: "Pendidikan Terakhir",
+        pekerjaan: "Pekerjaan",
+        pekerjaan_lainnya: "Pekerjaan (Lainnya)",
+        detail_pekerjaan_khusus: "Detail Pekerjaan / Keahlian Khusus",
+        pengalaman_bekerja: "Pengalaman Bekerja",
+        masa_bekerja: "Masa Bekerja",
+        masa_tinggal: "Masa Tinggal",
+        hobi: "Hobi / Minat",
+        keahlian: "Keahlian",
+        kategorial: "Pelkat",
+        peran_pelayanan: "Peran Pelayanan",
+        peran_pelayanan_lainnya: "Peran Pelayanan (Lainnya)",
+        golongan_darah: "Golongan Darah",
+        riwayat_penyakit: "Riwayat Penyakit",
+        status_baptis: "Status Baptis",
+        tanggal_baptis: "Tanggal Baptis",
+        tempat_baptis: "Tempat Baptis",
+        status_sidi: "Status Sidi",
+        tanggal_sidi: "Tanggal Sidi",
+        tempat_sidi: "Tempat Sidi",
+        status_menikah: "Status Pernikahan",
+        tanggal_menikah: "Tanggal Pernikahan",
+        tempat_menikah: "Tempat Pernikahan",
+        created_at: "Dibuat Pada",
+        nama_kepala_keluarga: "Kepala Keluarga",
+        diisi_oleh: "Diisi Oleh",
+        keluarga_dibuat_pada: "Keluarga Dibuat Pada",
+      };
+
+      const buatSheet = (namaSheet, namaTabel, baris) => {
+        const sheet = workbook.addWorksheet(namaSheet);
+        const kunci = [...new Set(baris.flatMap((item) => Object.keys(item)))];
+        if (namaSheet === "Anggota") {
+          const indexNamaKepala = kunci.indexOf("nama_kepala_keluarga");
+          const indexPenandaKepala = kunci.indexOf("is_kepala_keluarga");
+          if (indexNamaKepala !== -1 && indexPenandaKepala !== -1) {
+            kunci.splice(indexNamaKepala, 1);
+            kunci.splice(indexPenandaKepala + 1, 0, "nama_kepala_keluarga");
+          }
+        }
+        const kolom = kunci.map((key) => ({
+          name: labelKolom[key] || key.replaceAll("_", " ").replace(/^./, (huruf) => huruf.toUpperCase()),
+          filterButton: true,
+        }));
+        const barisTabel = baris.map((item) =>
+          kunci.map((key) => {
+            const nilai = item[key];
+            if (typeof nilai === "boolean") return nilai ? "Ya" : "Tidak";
+            return nilai ?? "";
+          }),
+        );
+
+        if (kolom.length > 0) {
+          sheet.addTable({
+            name: namaTabel,
+            ref: "A1",
+            headerRow: true,
+            totalsRow: false,
+            style: { theme: "TableStyleMedium2", showRowStripes: true },
+            columns: kolom,
+            rows: barisTabel,
+          });
+          sheet.getRow(1).height = 30;
+          sheet.getRow(1).eachCell((cell) => {
+            cell.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 10 };
+            cell.alignment = { vertical: "middle", wrapText: true };
+          });
+          sheet.eachRow((row, nomorBaris) => {
+            if (nomorBaris === 1) return;
+            row.eachCell((cell) => {
+              cell.alignment = { vertical: "top", wrapText: true };
+            });
+          });
+          sheet.columns.forEach((column, index) => {
+            const headerLength = kolom[index].name.length;
+            const sampleLength = baris.slice(0, 100).reduce((max, item) => {
+              const value = item[kunci[index]];
+              return Math.max(max, String(value ?? "").split("\n")[0].length);
+            }, 0);
+            column.width = Math.min(36, Math.max(14, headerLength + 2, sampleLength + 2));
+          });
+        } else {
+          sheet.addRow([namaSheet === "Anggota" ? "Belum ada data anggota" : "Belum ada data keluarga"]);
+        }
+
+        sheet.views = [{ state: "frozen", ySplit: 1 }];
+        sheet.properties.defaultRowHeight = 20;
+      };
+
+      buatSheet("Anggota", "TabelAnggota", anggotaTerurut);
+      buatSheet("Keluarga", "TabelKeluarga", keluarga);
+
+      const file = await workbook.xlsx.writeBuffer();
+      const url = URL.createObjectURL(
+        new Blob([file], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
+      );
+      const tautan = document.createElement("a");
+      tautan.href = url;
+      const tanggalFile = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date());
+      tautan.download = `database-jemaat-${tanggalFile}.xlsx`;
+      document.body.appendChild(tautan);
+      tautan.click();
+      tautan.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success(`Ekspor selesai: ${anggotaData.length} anggota dan ${keluarga.length} keluarga.`);
+    } catch (error) {
+      console.error("Ekspor database gagal:", error);
+      toast.error("Ekspor database gagal. Periksa koneksi dan izin admin, lalu coba lagi.");
+    } finally {
+      setMengekspor(false);
+    }
   }
 
   async function simpanPerubahan() {
@@ -333,10 +509,16 @@ export default function Admin() {
               : `${hasil.length} dari ${anggota.length} orang`}
           </p>
         </div>
-        <Button type="button" variant="outline" onClick={logout}>
-          <LogOut className="size-4" />
-          Keluar
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" onClick={eksporDatabase} disabled={mengekspor}>
+            <FileDown className="size-4" />
+            {mengekspor ? "Mengekspor..." : "Export database"}
+          </Button>
+          <Button type="button" variant="outline" onClick={logout}>
+            <LogOut className="size-4" />
+            Keluar
+          </Button>
+        </div>
       </div>
 
       <DatabaseControls
